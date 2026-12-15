@@ -187,7 +187,7 @@ async def prepare_pending_leads(limit: int = 3) -> int:
         if status in ("verified", "catch_all") and lead.get("fit_score") is None:
             fit = await assess_fit(lead.get("company_domain") or "", lead.get("company_name") or "",
                                    lead.get("job_title") or "", lead.get("icp_prompt") or "",
-                                   lead.get("value_proposition") or "")
+                                   lead.get("value_proposition") or "", lead.get("website_url") or "")
             if fit is None:
                 continue  # model busy: look again next tick, do not reject
             if fit["fits"]:

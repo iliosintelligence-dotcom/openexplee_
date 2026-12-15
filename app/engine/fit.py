@@ -29,9 +29,10 @@ def judge(answer: Any, page_text: str) -> Dict[str, Any]:
     return {"fits": fits, "score": score, "reason": reason, "fact": quote if on_page else ""}
 
 
-async def assess_fit(domain: str, company: str, title: str, icp: str, offer: str) -> Optional[Dict[str, Any]]:
+async def assess_fit(domain: str, company: str, title: str, icp: str, offer: str, url: str = "") -> Optional[Dict[str, Any]]:
     """Returns a verdict, or None when the model could not answer (try again later, do not reject)."""
-    page = await scrape_company_website(f"https://{domain}", max_depth=0)
+    # A lead can carry the page its address came from: a career office page says more than the university homepage.
+    page = await scrape_company_website(url or f"https://{domain}", max_depth=0)
     text = (page.get("content_summary") or "")[:4000]
     if len(text.strip()) < 200:
         return {"fits": False, "score": 0, "reason": "website gave no readable content", "fact": ""}
