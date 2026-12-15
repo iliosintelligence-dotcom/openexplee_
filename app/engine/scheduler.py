@@ -7,6 +7,7 @@ from app.engine.sequencer import dispatch_campaign_batch, get_next_available_inb
 from app.engine.replies import booking_link, imap_host_for, poll_replies, sync_relay_bounces
 from app.engine.copywriter import generate_cold_email, greeting_name
 from app.engine.fit import assess_fit
+from app.engine.quality import blocker
 from app.engine.sellbird_link import IMPORT_MARKER, run_sync
 from app.engine.verifier import verify_email_smtp
 
@@ -120,9 +121,39 @@ async def send_first_emails() -> int:
     return sent
 
 
+async def sweep_bad_leads() -> int:
+    """Stops leads that should never be written to: role inboxes, headline titles, mega-corps,
+    and an address already written to from another campaign. Leads mid-sequence stop too."""
+    conn = await get_db_connection()
+    try:
+        cur = await conn.execute("""
+            SELECT l.id, l.email, l.company_domain, l.job_title, c.name,
+                   EXISTS(SELECT 1 FROM leads o WHERE o.id != l.id AND LOWER(o.email) = LOWER(l.email)
+                          AND o.sent_at IS NOT NULL AND (l.sent_at IS NULL OR o.id < l.id)) AS dup
+            FROM leads l JOIN campaigns c ON c.id = l.campaign_id
+            WHERE l.email IS NOT NULL AND l.email != ''
+              AND (l.status IN ('discovered', 'enriched', 'queued') OR (l.status = 'sent' AND l.followup_step IN (1, 2)))
+        """)
+        bad = []
+        for r in await cur.fetchall():
+            why = blocker(r["email"], r["company_domain"], r["job_title"], r["name"]) or (
+                "this address was already written to from another campaign" if r["dup"] else None)
+            if why:
+                bad.append((why, r["id"]))
+        for why, lead_id in bad:
+            await conn.execute(
+                "UPDATE leads SET status = CASE WHEN sent_at IS NULL THEN 'rejected' ELSE status END, "
+                "next_followup_at = NULL, verification_reason = ? WHERE id = ?", (f"blocked: {why}", lead_id))
+        await conn.commit()
+        return len(bad)
+    finally:
+        await conn.close()
+
+
 async def prepare_pending_leads(limit: int = 3) -> int:
     """Asks the mail server about leads whose mailbox nobody checked, and writes the email
     for confirmed leads that have none. Without this, such leads wait for ever."""
+    await sweep_bad_leads()
     conn = await get_db_connection()
     try:
         cur = await conn.execute("""
