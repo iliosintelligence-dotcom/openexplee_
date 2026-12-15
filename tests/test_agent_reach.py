@@ -1,0 +1,18 @@
+import asyncio, os, stat, tempfile
+from app.config import settings
+from app.engine import discovery
+
+def test_search():
+    d = tempfile.mkdtemp(); fake = os.path.join(d, "ar")
+    open(fake, "w").write('#!/bin/sh\necho \'{"items":[{"title":"Acme","url":"https://www.acme.io/about?x=1"},{"title":"bad","url":""}]}\'\n')
+    os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+    settings.agent_reach_bin = fake
+    got = asyncio.run(discovery.search_agent_reach("q", 5))
+    assert got == [{"title": "Acme", "url": "https://acme.io/about", "domain": "acme.io"}], got
+    settings.agent_reach_bin = "/nonexistent"
+    assert asyncio.run(discovery.search_agent_reach("q", 5)) == []     # missing command: falls through to Bing
+    settings.agent_reach_bin = ""
+    assert asyncio.run(discovery.search_agent_reach("q", 5)) == []
+
+if __name__ == "__main__":
+    test_search(); print("agent reach pass")

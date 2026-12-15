@@ -1,3 +1,4 @@
+import asyncio
 import httpx
 import json
 import re
@@ -114,6 +115,29 @@ async def search_duckduckgo(query: str, max_results: int = 10) -> List[Dict[str,
         print(f"[Discovery] DuckDuckGo search error: {e}")
 
     return results
+
+
+async def search_agent_reach(query: str, max_results: int = 10) -> List[Dict[str, str]]:
+    """Web search through Agent-Reach (Exa behind it): real company pages and dated hiring posts,
+    where Bing returns list articles. Empty when the command is not installed."""
+    if not settings.agent_reach_bin:
+        return []
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            settings.agent_reach_bin, "web", "search", query, "--limit", str(max_results),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
+        items = json.loads(out).get("items") or []
+    except Exception as e:
+        print(f"[Discovery] Agent-Reach search error: {type(e).__name__} {e}")
+        return []
+    results = []
+    for it in items:
+        parsed = urlparse(it.get("url") or "")
+        domain = parsed.netloc.replace("www.", "").lower()
+        if domain:
+            results.append({"title": (it.get("title") or "")[:100], "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "domain": domain})
+    return results[:max_results]
 
 
 async def search_bing(query: str, max_results: int = 10) -> List[Dict[str, str]]:
@@ -418,6 +442,8 @@ async def discover_leads_for_icp(
         found = []
         if settings.serper_api_key:
             found = await search_serper(search_query, settings.serper_api_key, max_companies * 2)
+        if not found:
+            found = await search_agent_reach(search_query, max_companies * 2)
         if not found:
             found = await search_bing(search_query, max_companies * 2)
         if not found:
