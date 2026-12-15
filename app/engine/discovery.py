@@ -9,6 +9,7 @@ from typing import List, Dict, Any, Optional, Set
 from app.config import settings
 from app.database import get_db_connection
 from app.engine.scraper import scrape_company_website
+from app.engine.quality import ROLE_LOCALS
 from app.engine.verifier import enrich_person_email, verify_email_smtp, is_valid_person_name
 
 DUCKDUCKGO_LITE_URL = "https://html.duckduckgo.com/html/"
@@ -136,7 +137,10 @@ async def search_agent_reach(query: str, max_results: int = 10) -> List[Dict[str
         parsed = urlparse(it.get("url") or "")
         domain = parsed.netloc.replace("www.", "").lower()
         if domain:
-            results.append({"title": (it.get("title") or "")[:100], "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "domain": domain})
+            # Addresses printed on the page itself, own domain only. Published, not guessed.
+            own = sorted({e.lower() for e in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", it.get("text") or "")
+                          if e.lower().endswith("@" + domain) or e.lower().endswith("." + domain)})
+            results.append({"title": (it.get("title") or "")[:100], "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "domain": domain, "emails": own})
     return results[:max_results]
 
 
@@ -478,7 +482,10 @@ async def discover_leads_for_icp(
         if not await _is_target_company(icp_prompt, site.get("title", ""), domain, intel["content_summary"]):
             continue
         # Sites carry placeholder and third-party addresses (you@yourcompany.com). Keep the company's own.
-        intel["found_emails"] = [e for e in intel.get("found_emails", []) if e.endswith("@" + domain) or e.endswith("." + domain)]
+        pool = list(intel.get("found_emails", [])) + list(site.get("emails", []))
+        own = [e for e in dict.fromkeys(pool) if e.endswith("@" + domain) or e.endswith("." + domain)]
+        # Personal addresses first, role inboxes (info@, support@) last.
+        intel["found_emails"] = sorted(own, key=lambda e: e.split("@")[0] in ROLE_LOCALS)
         company_name = site.get("title", "").split("-")[0].split("|")[0].strip() or domain
 
         people = await _extract_people_with_llm(domain, intel.get("content_summary", ""))
