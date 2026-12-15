@@ -8,7 +8,7 @@ def test_search():
     os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
     settings.agent_reach_bin = fake
     got = asyncio.run(discovery.search_agent_reach("q", 5))
-    assert got == [{"title": "Acme", "url": "https://acme.io/about", "domain": "acme.io"}], got
+    assert got == [{"title": "Acme", "url": "https://www.acme.io/about", "domain": "acme.io"}], got
     settings.agent_reach_bin = "/nonexistent"
     assert asyncio.run(discovery.search_agent_reach("q", 5)) == []     # missing command: falls through to Bing
     settings.agent_reach_bin = ""
