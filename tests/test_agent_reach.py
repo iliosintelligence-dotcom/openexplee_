@@ -16,3 +16,14 @@ def test_search():
 
 if __name__ == "__main__":
     test_search(); print("agent reach pass")
+
+def test_own_and_queries():
+    assert discovery._own("ann@stanford.edu", "careers.stanford.edu")
+    assert discovery._own("ann@acme.io", "acme.io") and discovery._own("a@mail.acme.io", "acme.io")
+    assert not discovery._own("ann@gmail.com", "acme.io")
+    q = asyncio.run(discovery._search_queries_for_icp("Campus offices. Queries: a b c; d e f"))
+    assert q == ["a b c", "d e f"], q
+    assert ".edu" not in "".join(discovery.NON_COMPANY_HOSTS)
+
+if __name__ == "__main__":
+    test_own_and_queries(); print("own pass")

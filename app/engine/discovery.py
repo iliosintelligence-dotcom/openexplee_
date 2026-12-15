@@ -102,7 +102,7 @@ async def search_duckduckgo(query: str, max_results: int = 10) -> List[Dict[str,
                     if real_url:
                         parsed = urlparse(real_url)
                         domain = parsed.netloc.replace("www.", "").lower()
-                        if domain and not any(skip in domain for skip in skip_hosts) and not domain.endswith(".edu") and not domain.endswith(".gov"):
+                        if domain and not any(skip in domain for skip in skip_hosts) and not domain.endswith(".gov"):
                             title = a.get_text(strip=True) or domain
                             if not any(r["domain"] == domain for r in results):
                                 results.append({
@@ -116,6 +116,12 @@ async def search_duckduckgo(query: str, max_results: int = 10) -> List[Dict[str,
         print(f"[Discovery] DuckDuckGo search error: {e}")
 
     return results
+
+
+def _own(email: str, domain: str) -> bool:
+    """True when the address is on the site's own domain or its parent (careers.x.edu -> @x.edu)."""
+    ed = email.rsplit("@", 1)[-1].lower()
+    return ed == domain or ed.endswith("." + domain) or domain.endswith("." + ed)
 
 
 async def search_agent_reach(query: str, max_results: int = 10) -> List[Dict[str, str]]:
@@ -139,7 +145,7 @@ async def search_agent_reach(query: str, max_results: int = 10) -> List[Dict[str
         if domain:
             # Addresses printed on the page itself, own domain only. Published, not guessed.
             own = sorted({e.lower() for e in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", it.get("text") or "")
-                          if e.lower().endswith("@" + domain) or e.lower().endswith("." + domain)})
+                          if _own(e, domain)})
             results.append({"title": (it.get("title") or "")[:100], "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "domain": domain, "emails": own})
     return results[:max_results]
 
@@ -288,7 +294,7 @@ NON_COMPANY_HOSTS = (
     "forbes.", "techcrunch.", "medium.", "substack.", "reddit.", "quora.", "wikipedia.", "github.",
     "nytimes.", "wsj.", "bloomberg.", "businessinsider.", "inc.com", "entrepreneur.", "cnbc.",
     "google.", "bing.", "yahoo.", "duckduckgo.", "msn.", "ibm.", "microsoft.", "apple.", "amazon.",
-    "merriam-webster.", "cambridge.", "thesaurus.", "britannica.", ".edu", ".gov", ".ac.uk",
+    "merriam-webster.", "cambridge.", "thesaurus.", "britannica.", ".gov",
 )
 
 
@@ -297,6 +303,10 @@ async def _search_queries_for_icp(icp_prompt: str) -> List[str]:
     A whole ICP paragraph as one query returns list articles and job boards, not companies."""
     from app.engine.llm import call_llm_json
 
+    # A campaign can write its own searches: a "Queries:" line, separated by semicolons.
+    m = re.search(r"Queries:\s*(.+)", icp_prompt)
+    if m:
+        return [q.strip() for q in m.group(1).split(";") if q.strip()][:6]
     parsed = await call_llm_json(
         "Write 4 short web search queries (3 to 7 words each) that return the homepages of companies "
         f"matching this target customer description:\n{icp_prompt}\n\n"
@@ -438,7 +448,7 @@ async def discover_leads_for_icp(
 
     # 1. Gather candidate domains from AI domain intelligence and web search
     raw_results = []
-    llm_domains = await _suggest_domains_via_llm(icp_prompt, count=max_companies)
+    llm_domains = [] if "Queries:" in icp_prompt else await _suggest_domains_via_llm(icp_prompt, count=max_companies)
     raw_results.extend(llm_domains)
 
     # 2. Execute Web Search across search engines to discover additional organic hits
@@ -483,7 +493,7 @@ async def discover_leads_for_icp(
             continue
         # Sites carry placeholder and third-party addresses (you@yourcompany.com). Keep the company's own.
         pool = list(intel.get("found_emails", [])) + list(site.get("emails", []))
-        own = [e for e in dict.fromkeys(pool) if e.endswith("@" + domain) or e.endswith("." + domain)]
+        own = [e for e in dict.fromkeys(pool) if _own(e, domain)]
         # Personal addresses first, role inboxes (info@, support@) last.
         intel["found_emails"] = sorted(own, key=lambda e: e.split("@")[0] in ROLE_LOCALS)
         company_name = site.get("title", "").split("-")[0].split("|")[0].strip() or domain
