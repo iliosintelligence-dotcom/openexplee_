@@ -332,6 +332,7 @@ async def dispatch_campaign_batch(campaign_id: int, limit: int = 10) -> Dict[str
               AND status IN ('enriched', 'queued', 'discovered')
               AND verification_status IN ('verified', 'catch_all')
               AND email IS NOT NULL AND email != ''
+              AND COALESCE(fit_score, 0) >= 6
               AND TRIM(COALESCE(personalized_subject, '')) != ''
               AND TRIM(COALESCE(personalized_body, '')) != ''
             LIMIT ?

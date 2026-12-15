@@ -200,6 +200,7 @@ async def run_checks():
         catch_all = {"status": "catch_all", "details": "Domain accepts every address."}
         draft = {"subject": "s", "body": "b"}
         with patch("app.engine.scheduler.verify_email_smtp", new=AsyncMock(return_value=catch_all)), \
+             patch("app.engine.scheduler.assess_fit", new=AsyncMock(return_value={"fits": True, "score": 9, "reason": "r", "fact": "f", "page": "p"})), \
              patch("app.engine.scheduler.generate_cold_email", new=AsyncMock(return_value=draft)):
             await prepare_pending_leads(limit=10)
         conn = await get_db_connection()
@@ -232,6 +233,7 @@ async def run_checks():
         draft = {"subject": "s", "body": "b"}
         for answer in (unsure, catch_all):
             with patch("app.engine.scheduler.verify_email_smtp", new=AsyncMock(return_value=answer)), \
+                 patch("app.engine.scheduler.assess_fit", new=AsyncMock(return_value={"fits": True, "score": 9, "reason": "r", "fact": "f", "page": "p"})), \
                  patch("app.engine.scheduler.generate_cold_email", new=AsyncMock(return_value=draft)):
                 await prepare_pending_leads(limit=10)
         conn = await get_db_connection()

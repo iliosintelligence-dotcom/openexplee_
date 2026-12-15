@@ -138,6 +138,8 @@ async def init_db():
             ("leads", "followup_step", "INTEGER DEFAULT 0"),
             ("leads", "next_followup_at", "TIMESTAMP"),
             ("leads", "reply_intent", "TEXT"),
+            ("leads", "fit_score", "INTEGER"),
+            ("leads", "fit_reason", "TEXT"),
             ("leads", "auto_replies_sent", "INTEGER DEFAULT 0"),
             ("inboxes", "reply_to", "TEXT"),
             ("inboxes", "cc_email", "TEXT"),

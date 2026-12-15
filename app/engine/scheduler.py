@@ -6,6 +6,7 @@ from app.database import get_db_connection
 from app.engine.sequencer import dispatch_campaign_batch, get_next_available_inbox, send_single_email
 from app.engine.replies import booking_link, imap_host_for, poll_replies, sync_relay_bounces
 from app.engine.copywriter import generate_cold_email, greeting_name
+from app.engine.fit import assess_fit
 from app.engine.sellbird_link import IMPORT_MARKER, run_sync
 from app.engine.verifier import verify_email_smtp
 
@@ -125,14 +126,13 @@ async def prepare_pending_leads(limit: int = 3) -> int:
     conn = await get_db_connection()
     try:
         cur = await conn.execute("""
-            SELECT l.*, c.value_proposition, c.booking_url AS campaign_booking_url, c.sender_name FROM leads l
+            SELECT l.*, c.value_proposition, c.icp_prompt, c.booking_url AS campaign_booking_url, c.sender_name FROM leads l
             JOIN campaigns c ON c.id = l.campaign_id
             WHERE l.status IN ('enriched', 'queued', 'discovered')
               AND l.email IS NOT NULL AND l.email != ''
               AND (l.verification_status = 'unverified'
                    OR (l.verification_status = 'risky' AND l.verification_reason LIKE '%not checked%')
-                   OR (l.verification_status IN ('verified', 'catch_all')
-                       AND TRIM(COALESCE(l.personalized_body, '')) = ''))
+                   OR (l.verification_status IN ('verified', 'catch_all') AND l.fit_score IS NULL))
             LIMIT ?
         """, (limit,))
         leads = [dict(r) for r in await cur.fetchall()]
@@ -152,13 +152,24 @@ async def prepare_pending_leads(limit: int = 3) -> int:
             if from_sellbird and IMPORT_MARKER not in reason:
                 reason = f"{IMPORT_MARKER}; {reason}"  # a later check must still see where the address came from
         subject, body = lead.get("personalized_subject"), lead.get("personalized_body")
-        if status in ("verified", "catch_all") and not (body or "").strip():
+        summary, fit = "", None
+        if status in ("verified", "catch_all") and lead.get("fit_score") is None:
+            fit = await assess_fit(lead.get("company_domain") or "", lead.get("company_name") or "",
+                                   lead.get("job_title") or "", lead.get("icp_prompt") or "",
+                                   lead.get("value_proposition") or "")
+            if fit is None:
+                continue  # model busy: look again next tick, do not reject
+            if fit["fits"]:
+                summary = f"{fit['page'][:1500]}\nWhy they fit: {fit['reason']} (\"{fit['fact']}\")"
+        if fit is not None and not fit["fits"]:
+            pass  # no draft: a lead with no reason to talk is not written to
+        elif fit is not None:  # it fits: write from what the page says, replacing any generic draft
             draft = await generate_cold_email(
                 company_name=lead.get("company_name") or lead.get("company_domain") or "",
                 company_domain=lead.get("company_domain") or "",
                 contact_name=lead.get("contact_name") or "",
                 job_title=lead.get("job_title") or "",
-                company_summary="",
+                company_summary=summary,
                 value_proposition=lead.get("value_proposition") or "",
                 booking_url=lead.get("campaign_booking_url"),
                 **({"sender_name": lead["sender_name"]} if lead.get("sender_name") else {}),
@@ -170,6 +181,10 @@ async def prepare_pending_leads(limit: int = 3) -> int:
                 "UPDATE leads SET verification_status = ?, verification_reason = ?, "
                 "personalized_subject = ?, personalized_body = ? WHERE id = ?",
                 (status, reason, subject, body, lead["id"]))
+            if fit is not None:
+                await conn.execute(
+                    "UPDATE leads SET fit_score = ?, fit_reason = ?, status = CASE WHEN ? THEN status ELSE 'no_fit' END WHERE id = ?",
+                    (fit["score"], fit["reason"], fit["fits"], lead["id"]))
             await conn.commit()
         finally:
             await conn.close()
@@ -193,6 +208,7 @@ async def top_up_discovery() -> Optional[int]:
               AND (c.last_discovered_at IS NULL OR c.last_discovered_at <= datetime('now', '-1 day'))
               AND (SELECT COUNT(*) FROM leads l WHERE l.campaign_id = c.id
                    AND l.status IN ('enriched', 'queued', 'discovered')
+                   AND l.fit_score >= 6
                    AND l.verification_status IN ('verified', 'catch_all')) < 5
             ORDER BY c.last_discovered_at ASC NULLS FIRST, c.id LIMIT 1
         """)
