@@ -535,3 +535,83 @@ async def discover_leads_for_icp(
 
     return discovered_leads
 
+
+# Google Maps Places Discovery for Nigerian SMEs
+import googlemaps
+from typing import List
+from dataclasses import dataclass
+
+@dataclass
+class Lead:
+    company: str
+    city: str
+    category: str
+    website: str
+    phone: str
+    source: str
+    address: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    email: str = ""
+
+NIGERIAN_BUSINESS_CATEGORIES = [
+    "restaurant", "gym", "church", "school", "clinic",
+    "retail", "hotel", "spa", "pharmacy", "supermarket"
+]
+
+async def discover_nigerian_smes_via_maps(
+    api_key: str,
+    cities: List[str] = None,
+    categories: List[str] = None
+) -> List[Lead]:
+    if cities is None:
+        from app.config import config
+        cities = config.TARGET_CITIES
+    if categories is None:
+        categories = NIGERIAN_BUSINESS_CATEGORIES
+
+    gmaps = googlemaps.Client(key=api_key)
+    leads = []
+
+    for city in cities:
+        for category in categories:
+            # Search places in city
+            try:
+                # Use geocoding to get city center, then places_nearby
+                geocode = gmaps.geocode(f"{city}, Nigeria")
+                if not geocode:
+                    continue
+                location = geocode[0]["geometry"]["location"]
+
+                places_result = gmaps.places_nearby(
+                    location=(location["lat"], location["lng"]),
+                    radius=50000,  # 50km
+                    type=category,
+                    language="en"
+                )
+
+                for place in places_result.get("results", []):
+                    # Get details for website/phone
+                    details = gmaps.place(place["place_id"], fields=["website", "formatted_phone_number", "name", "formatted_address", "types"])
+                    result = details.get("result", {})
+
+                    website = result.get("website")
+                    if not website:
+                        continue  # Skip if no website (need email discovery)
+
+                    lead = Lead(
+                        company=result.get("name", ""),
+                        city=city,
+                        category=category,
+                        website=website,
+                        phone=result.get("formatted_phone_number", ""),
+                        address=result.get("formatted_address", ""),
+                        source="maps"
+                    )
+                    leads.append(lead)
+            except Exception as e:
+                import logging
+                logging.warning(f"Maps discovery failed for {city}/{category}: {e}")
+                continue
+
+    return leads

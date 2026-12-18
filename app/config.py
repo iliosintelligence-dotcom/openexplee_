@@ -78,6 +78,25 @@ class Settings(BaseSettings):
     warmup_enabled: bool = True
     warmup_daily_target: int = 15
 
+    # Proxim Outreach Configuration
+    PROXIM_VALUE_PROP: str = (
+        "Proxim places your business inside apps and websites your "
+        "customers already use — programmatic ads for African SMEs. "
+        "Example: a church invite in a Bible app, a gym pass in a step counter."
+    )
+    TARGET_CITIES: list[str] = [
+        "Lagos", "Abuja", "Port Harcourt", "Kano",
+        "Ibadan", "Kaduna", "Benin City"
+    ]
+    SEND_DELAY_SECONDS: int = 300
+
+    HUBSPOT_PRIVATE_APP_TOKEN: str = ""
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_WHATSAPP_FROM: str = "whatsapp:+14155238886"
+    TWILIO_SMS_FROM: str = "+15551234567"
+    GOOGLE_MAPS_API_KEY: str = ""
+
 
 settings = Settings()
 

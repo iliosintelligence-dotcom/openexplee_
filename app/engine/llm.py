@@ -195,3 +195,48 @@ async def call_llm_json(prompt: str, provider: Optional[str] = None, api_key: Op
             print(f"[LLM:{prov}] error: {type(exc).__name__} {exc} | raw: {repr(raw_text)[:200] if raw_text else 'None'}")
 
     return None
+
+
+async def call_llm(prompt: str, provider: Optional[str] = None, api_key: Optional[str] = None) -> Optional[str]:
+    """
+    Unified LLM text router (non-JSON). Returns raw text response.
+    Supports the same providers as call_llm_json but returns plain text.
+    """
+    chosen = provider or settings.default_llm_provider
+    attempts = [chosen]
+    for fallback in ("claude_cli", "thor_ollama", "ollama"):
+        if fallback not in attempts:
+            attempts.append(fallback)
+
+    for prov in attempts:
+        raw_text: Optional[str] = None
+        try:
+            if prov == "claude_cli":
+                raw_text = await _call_claude_cli(prompt)
+            elif prov == "thor_ollama":
+                raw_text = await _call_openai_compatible(
+                    settings.thor_ollama_url, settings.thor_ollama_model, prompt, timeout=240.0
+                )
+            elif prov == "ollama" and settings.ollama_model:
+                raw_text = await _call_openai_compatible(
+                    settings.ollama_base_url, settings.ollama_model, prompt
+                )
+            elif prov == "gemini" and (api_key or settings.gemini_api_key):
+                raw_text = await _call_gemini(prompt, api_key or settings.gemini_api_key or "")
+            elif prov == "openai" and (api_key or settings.openai_api_key):
+                raw_text = await _call_openai_compatible(
+                    "https://api.openai.com", "gpt-4o-mini", prompt, api_key or settings.openai_api_key, json_mode=False
+                )
+            elif prov == "groq" and (api_key or settings.groq_api_key):
+                raw_text = await _call_openai_compatible(
+                    "https://api.groq.com/openai", "llama-3.3-70b-versatile", prompt, api_key or settings.groq_api_key, json_mode=False
+                )
+            elif prov == "anthropic" and (api_key or settings.anthropic_api_key):
+                raw_text = await _call_anthropic(prompt, api_key or settings.anthropic_api_key or "")
+
+            if raw_text:
+                return raw_text.strip()
+        except Exception as exc:
+            print(f"[LLM:{prov}] error: {type(exc).__name__} {exc}")
+
+    return None

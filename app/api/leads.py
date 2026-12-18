@@ -1,10 +1,15 @@
-from fastapi import APIRouter, HTTPException
+import csv
+import uuid
+from io import StringIO
+from fastapi import APIRouter, HTTPException, BackgroundTasks, UploadFile
 from pydantic import BaseModel
 from typing import Optional, List
 from app.database import get_db_connection
 from app.engine.verifier import verify_email_smtp, generate_email_permutations, enrich_person_email
 from app.engine.copywriter import generate_cold_email
 from app.engine.scraper import scrape_company_website
+from app.engine.discovery import Lead
+from app.engine.hubspot import HubSpotSync
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -167,4 +172,54 @@ async def delete_lead(lead_id: int):
     await conn.commit()
     await conn.close()
     return {"ok": True}
+
+
+@router.post("/import-csv")
+async def import_csv(file: UploadFile, background_tasks: BackgroundTasks):
+    content = await file.read()
+    text = content.decode("utf-8")
+    reader = csv.DictReader(StringIO(text))
+
+    required = ["email", "company", "city", "category"]
+    leads = []
+    for row in reader:
+        if not all(row.get(f) for f in required):
+            continue
+        lead = Lead(
+            first_name=row.get("first_name", ""),
+            last_name=row.get("last_name", ""),
+            email=row["email"],
+            phone=row.get("phone", ""),
+            company=row["company"],
+            city=row["city"],
+            category=row["category"],
+            website=row.get("website", ""),
+            source="csv"
+        )
+        leads.append(lead)
+
+    # Enqueue for background processing (verification + HubSpot sync)
+    job_id = f"import_{uuid.uuid4().hex[:8]}"
+    background_tasks.add_task(process_import_job, job_id, leads)
+
+    return {"imported": len(leads), "job_id": job_id}
+
+
+async def process_import_job(job_id: str, leads: List[Lead]):
+    """Verify emails and sync to HubSpot."""
+    # Verify emails
+    from app.engine.verifier import verify_email_smtp
+    for lead in leads:
+        result = await verify_email_smtp(lead.email)
+        lead.verification_status = result.get("status", "unverified")
+        lead.verification_reason = result.get("reason", "")
+
+    # Sync to HubSpot if token is configured
+    from app.config import settings
+    if settings.HUBSPOT_PRIVATE_APP_TOKEN:
+        hubspot = HubSpotSync()
+        for lead in leads:
+            if lead.verification_status in ("verified", "catch_all"):
+                contact_id = hubspot.upsert_contact(lead)
+                hubspot.log_engagement(contact_id, "IMPORT", f"Imported via CSV (job: {job_id})")
 

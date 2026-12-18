@@ -9,6 +9,9 @@ from app.engine.copywriter import generate_cold_email
 from app.engine.sequencer import dispatch_campaign_batch, get_next_available_inbox
 from app.engine.analyzer import analyze_my_product
 
+# Allowed step types for multi-channel campaigns
+ALLOWED_STEP_TYPES = ["email", "whatsapp", "sms", "wait"]
+
 router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
 
 
@@ -97,6 +100,13 @@ async def launch_autopilot(req: AutopilotRequest, background_tasks: BackgroundTa
     }
 
 
+from typing import List, Dict, Any
+
+class CampaignStep(BaseModel):
+    type: str  # email, whatsapp, sms, wait
+    template: Optional[str] = None  # Template name (e.g., "proxim_email", "proxim_whatsapp")
+    wait_seconds: Optional[int] = None  # For "wait" type steps
+
 class CampaignCreate(BaseModel):
     name: str
     icp_prompt: str
@@ -104,6 +114,7 @@ class CampaignCreate(BaseModel):
     value_proposition: str
     workspace: Optional[str] = "Viktron.ai"
     auto_send: bool = False
+    steps: Optional[List[CampaignStep]] = None  # Multi-channel campaign steps
 
 
 async def run_discovery_task(

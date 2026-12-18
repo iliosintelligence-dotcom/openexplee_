@@ -2,7 +2,7 @@ import random
 import re
 from typing import Dict, Optional
 from app.config import settings
-from app.engine.llm import call_llm_json
+from app.engine.llm import call_llm_json, call_llm
 
 
 def resolve_spintax(text: str) -> str:
@@ -95,3 +95,51 @@ Respond strictly in valid JSON with two fields:
     )
 
     return {"subject": subject, "body": body}
+
+
+# Proxim-specific templates
+from app.config import settings as config
+
+PROXIM_COLD_EMAIL_PROMPT = """Write a hyper-personalized cold email for Proxim.
+Value prop: {value_prop}
+Target: {company} in {city}, Nigeria ({category})
+Website: {website}
+Contact: {first_name} {last_name}
+
+Rules:
+- Tone: Helpful, specific, Nigerian context. No fluff.
+- Mention their business by name and city.
+- Reference their category (gym/church/restaurant/etc).
+- CTA: "Open to a 10-min call this week?"
+- Max 150 words.
+- No markdown, plain text only.
+"""
+
+PROXIM_WHATSAPP_PROMPT = """Write a short WhatsApp message for Proxim.
+Value prop: {value_prop}
+Target: {company} in {city}
+Max 160 chars. Friendly, direct. End with question.
+No markdown.
+"""
+
+async def write_proxim_email(lead) -> Dict[str, str]:
+    prompt = PROXIM_COLD_EMAIL_PROMPT.format(
+        value_prop=config.PROXIM_VALUE_PROP,
+        company=lead.company,
+        city=lead.city,
+        category=lead.category,
+        website=lead.website,
+        first_name="",
+        last_name=""
+    )
+    body = await call_llm(prompt)
+    subject = f"Quick idea for {lead.company} in {lead.city}"
+    return {"subject": subject, "body": body}
+
+async def write_proxim_whatsapp(lead) -> str:
+    prompt = PROXIM_WHATSAPP_PROMPT.format(
+        value_prop=config.PROXIM_VALUE_PROP,
+        company=lead.company,
+        city=lead.city
+    )
+    return await call_llm(prompt)
